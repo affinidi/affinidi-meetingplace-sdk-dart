@@ -37,39 +37,29 @@ Future<void> main() async {
     if (!rCardCompleter.isCompleted) rCardCompleter.complete(rCard);
   });
 
-  credentialsSDK.receivedVrcRequests.listen(
-    (_) {
-      // Alice initiates the VRC exchange, so she does not expect a request.
-      prettyPrintYellow('VRC request received (unexpected on Alice side)');
-    },
-    onError: (Object error) {
-      prettyPrintYellow('Failed to handle a received VRC request: $error');
-    },
-  );
+  credentialsSDK.receivedVrcRequests.listen((_) {
+    // Alice initiates the VRC exchange, so she does not expect a request.
+    prettyPrintYellow('VRC request received (unexpected on Alice side)');
+  });
 
-  credentialsSDK.receivedVrcs.listen(
-    (issuance) async {
-      // Bob has sent his VRC. Alice reciprocates immediately.
-      // aliceChannel is assigned before any VDIP message can arrive.
-      prettyPrintYellow(
-        'VRC received from ${issuance.senderDid} - reciprocating',
-      );
-      await credentialsSDK.sendVrc(
-        SendVrcRequest(
-          channelDid: aliceChannel.otherPartyPermanentChannelDid!,
-          issuerDid: aliceChannel.permanentChannelDid!,
-          issuerName: 'Alice',
-          peerDid: aliceChannel.otherPartyPermanentChannelDid!,
-          peerName: 'Bob',
-        ),
-      );
-      prettyPrintYellow('Alice VRC sent to Bob.');
-      if (!vrcCompleter.isCompleted) vrcCompleter.complete(issuance);
-    },
-    onError: (Object error) {
-      prettyPrintYellow('Failed to handle a received VRC: $error');
-    },
-  );
+  credentialsSDK.receivedVrcs.listen((issuance) async {
+    // Bob has sent his VRC. Alice reciprocates immediately.
+    // aliceChannel is assigned before any VDIP message can arrive.
+    prettyPrintYellow(
+      'VRC received from ${issuance.senderDid} - reciprocating',
+    );
+    await credentialsSDK.sendVrc(
+      SendVrcRequest(
+        channelDid: aliceChannel.otherPartyPermanentChannelDid!,
+        issuerDid: aliceChannel.permanentChannelDid!,
+        issuerName: 'Alice',
+        peerDid: aliceChannel.otherPartyPermanentChannelDid!,
+        peerName: 'Bob',
+      ),
+    );
+    prettyPrintYellow('Alice VRC sent to Bob.');
+    if (!vrcCompleter.isCompleted) vrcCompleter.complete(issuance);
+  });
 
   // ── 4. Publish connection offer ────────────────────────────────────────
   prettyPrintGreen('>>> Publishing connection offer');

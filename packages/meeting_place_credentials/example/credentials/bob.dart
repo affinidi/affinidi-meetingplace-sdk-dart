@@ -34,38 +34,28 @@ Future<void> main() async {
     if (!rCardCompleter.isCompleted) rCardCompleter.complete(rCard);
   });
 
-  credentialsSDK.receivedVrcRequests.listen(
-    (request) async {
-      // Alice has requested VRC exchange. Bob responds by sending his VRC.
-      // bobChannel is assigned before any VDIP message can arrive.
-      prettyPrintYellow(
-        'VRC request received from ${request.senderDid} - sending VRC',
-      );
-      await credentialsSDK.sendVrc(
-        SendVrcRequest(
-          channelDid: bobChannel.otherPartyPermanentChannelDid!,
-          issuerDid: bobChannel.permanentChannelDid!,
-          issuerName: 'Bob',
-          peerDid: bobChannel.otherPartyPermanentChannelDid!,
-          peerName: 'Alice',
-        ),
-      );
-      prettyPrintYellow('Bob VRC sent to Alice.');
-    },
-    onError: (Object error) {
-      prettyPrintYellow('Failed to handle a received VRC request: $error');
-    },
-  );
+  credentialsSDK.receivedVrcRequests.listen((request) async {
+    // Alice has requested VRC exchange. Bob responds by sending his VRC.
+    // bobChannel is assigned before any VDIP message can arrive.
+    prettyPrintYellow(
+      'VRC request received from ${request.senderDid} - sending VRC',
+    );
+    await credentialsSDK.sendVrc(
+      SendVrcRequest(
+        channelDid: bobChannel.otherPartyPermanentChannelDid!,
+        issuerDid: bobChannel.permanentChannelDid!,
+        issuerName: 'Bob',
+        peerDid: bobChannel.otherPartyPermanentChannelDid!,
+        peerName: 'Alice',
+      ),
+    );
+    prettyPrintYellow('Bob VRC sent to Alice.');
+  });
 
-  credentialsSDK.receivedVrcs.listen(
-    (issuance) {
-      prettyPrintYellow("Alice's VRC received from ${issuance.senderDid}");
-      if (!vrcCompleter.isCompleted) vrcCompleter.complete(issuance);
-    },
-    onError: (Object error) {
-      prettyPrintYellow('Failed to handle a received VRC: $error');
-    },
-  );
+  credentialsSDK.receivedVrcs.listen((issuance) {
+    prettyPrintYellow("Alice's VRC received from ${issuance.senderDid}");
+    if (!vrcCompleter.isCompleted) vrcCompleter.complete(issuance);
+  });
 
   // ── 4. Read mnemonic written by Alice ──────────────────────────────────
   const mnemonicFile = '.example-output/credentials-storage.txt';

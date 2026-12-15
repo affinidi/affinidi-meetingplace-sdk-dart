@@ -13,8 +13,7 @@ class StoreVrcRequest {
   final String vcBlob;
 
   /// Identifier used to correlate this VRC with its originating channel or
-  /// exchange. For a VRC received on a channel, use the other party's
-  /// permanent channel DID.
+  /// exchange.
   final String referenceId;
 
   /// When the VRC was verified. Defaults to the parser's own timestamp when

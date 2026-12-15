@@ -15,9 +15,9 @@ class VrcVdipStreamManager {
   ///
   /// [isLocalDid] must return `true` only for DIDs whose keys this wallet
   /// holds. An issued VRC is accepted only when it names such a DID as its
-  /// holder (`credentialSubject.to`). If [isLocalDid] throws, the message is
-  /// dropped and the error is emitted on [receivedVrcs], the stream of the
-  /// issued-credential flow.
+  /// holder (`credentialSubject.to`). If handling a message fails, for
+  /// example because [isLocalDid] throws, the message is dropped and the
+  /// failure is logged.
   VrcVdipStreamManager({
     required Stream<PlainTextMessage> incomingVdipMessages,
     required VrcParser parser,
@@ -41,7 +41,6 @@ class VrcVdipStreamManager {
             error: error,
             stackTrace: stackTrace,
           );
-          _handleMessageError(message, error, stackTrace);
         }),
       ),
       onError: _handleError,
@@ -190,23 +189,7 @@ class VrcVdipStreamManager {
     return Map<String, dynamic>.from(data);
   }
 
-  /// Forwards a failure to handle [message] to the output stream of its
-  /// flow only, so a failed issuance does not show up as a failed request.
-  void _handleMessageError(
-    PlainTextMessage message,
-    Object error,
-    StackTrace stackTrace,
-  ) {
-    if (_isClosed) return;
-    if (message.type == VdipRequestIssuanceMessage.messageType) {
-      _requestController.addError(error, stackTrace);
-    } else {
-      _receivedVrcController.addError(error, stackTrace);
-    }
-  }
-
-  /// Forwards upstream stream errors, which belong to no single flow, to both
-  /// VRC output streams.
+  /// Forwards upstream stream errors to both VRC output streams.
   void _handleError(Object error, StackTrace stackTrace) {
     if (_isClosed) return;
     _requestController.addError(error, stackTrace);

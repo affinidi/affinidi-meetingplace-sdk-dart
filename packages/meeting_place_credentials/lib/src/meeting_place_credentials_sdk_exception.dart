@@ -32,18 +32,6 @@ class MeetingPlaceCredentialsSDKException implements Exception {
     );
   }
 
-  /// Factory constructor for a VRC whose id is already stored for another
-  /// reference. The stored VRC is left as is.
-  factory MeetingPlaceCredentialsSDKException.vrcStoredForAnotherReference({
-    Object? innerException,
-  }) {
-    return MeetingPlaceCredentialsSDKException(
-      message: 'A VRC with this id is already stored for another reference.',
-      code: MeetingPlaceCredentialsSDKErrorCode.vrcStoredForAnotherReference,
-      innerException: innerException,
-    );
-  }
-
   /// Factory constructor for when the channel or sender DID is missing when
   /// sending a VRC.
   factory MeetingPlaceCredentialsSDKException.sendVrcMissingChannel({

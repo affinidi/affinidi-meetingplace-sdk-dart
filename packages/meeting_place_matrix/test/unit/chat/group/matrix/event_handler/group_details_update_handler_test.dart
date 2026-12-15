@@ -139,5 +139,41 @@ void main() {
         expect(events.whereType<ChatGroupDetailsUpdateEvent>().length, 1);
       },
     );
+
+    for (final senderDid in <String?>['did:test:bob', null]) {
+      test('ignores updates from non-owner sender $senderDid', () async {
+        group = group.copyWith(
+          members: [
+            ...group.members,
+            GroupMember(
+              did: 'did:test:bob',
+              dateAdded: DateTime.utc(2026, 1, 2),
+              status: GroupMemberStatus.approved,
+              membershipType: GroupMembershipType.member,
+              contactCard: _card('did:test:bob'),
+            ),
+          ],
+        );
+        final before = group;
+
+        await buildHandler().handle(
+          IncomingChatEvent(
+            type: ChatEventTypes.groupDetailsUpdate,
+            senderDid: senderDid,
+            content: {
+              'members': [
+                {..._memberJson('did:test:bob'), 'membership_type': 'admin'},
+              ],
+            },
+          ),
+        );
+
+        expect(group, same(before));
+        expect(group.members.length, 2);
+        expect(group.isMemberOfTypeAdmin('did:test:bob'), isFalse);
+        verifyNever(() => coreSDK.updateGroup(any()));
+        verifyNever(() => chatRepository.createMessage(any()));
+      });
+    }
   });
 }

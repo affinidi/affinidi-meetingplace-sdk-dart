@@ -656,16 +656,7 @@ class MeetingPlaceMatrixSDK implements MeetingPlaceCoreSDK {
         );
     if (resolved == null) return null;
 
-    return MatrixIncomingMessage(
-      senderDid: resolved,
-      timestamp: e.timestamp,
-      roomId: e.channelId,
-      eventId: e.id,
-      type: e.type,
-      content: e.content,
-      isFromMe: e.isFromMe,
-      stateKey: e.metadata?['state_key'] as String?,
-    );
+    return MatrixIncomingMessage.fromTransportEvent(e, senderDid: resolved);
   }
 }
 

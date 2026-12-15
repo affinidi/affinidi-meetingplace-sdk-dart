@@ -128,11 +128,12 @@ class IncomingRoomEventRouter {
     final chatHandler = _chatHandlers[dispatchKey];
     if (chatHandler != null) {
       if (!_processedChatEventIds.add(event.id)) return;
+      final targetDid = await resolveTargetDid(event);
       return chatHandler.handle(
         IncomingChatEvent(
           type: dispatchKey,
-          senderDid: event.senderDid,
-          targetDid: await resolveTargetDid(event),
+          senderDid: _senderDidFor(event, targetDid: targetDid),
+          targetDid: targetDid,
           content: event.content,
         ),
       );
@@ -176,6 +177,23 @@ class IncomingRoomEventRouter {
       MatrixChatEventType.chatEffect => ChatEventTypes.chatEffect,
       _ => event.type,
     };
+  }
+
+  /// The sender DID to hand to chat handlers.
+  ///
+  /// In an `m.room.member` event whose sender is the affected user (the
+  /// homeserver-set sender equals the state key), the member joined or left
+  /// on their own. The transport may know that sender only by Matrix user ID,
+  /// for example a member who joined after the subscription started, so the
+  /// sender is given the target's resolved DID. Otherwise handlers could not
+  /// tell a member leaving from a removal by someone else.
+  String? _senderDidFor(MatrixRoomEvent event, {required String? targetDid}) {
+    final isOwnMembershipChange =
+        event.type == matrix.EventTypes.RoomMember &&
+        event.stateKey != null &&
+        event.stateKey == event.userId;
+    if (isOwnMembershipChange && targetDid != null) return targetDid;
+    return event.senderDid;
   }
 
   /// Resolves the target DID for a given event, if applicable.

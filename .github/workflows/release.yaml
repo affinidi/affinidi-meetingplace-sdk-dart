@@ -3,9 +3,20 @@ on:
   push:
     branches:
       - main
+
+permissions: {}
+
 jobs:
   dart-pipeline:
-    uses: affinidi/pipeline-dart/.github/workflows/release.yaml@main
+    permissions:
+      contents: read
+    # Only this job's own reference is pinned to a commit. The pinned workflow
+    # still calls the pipeline-security scanner at @main with secrets: inherit
+    # and uses melos-action on a floating tag, and it reads the release bot
+    # credentials itself, so a change there runs with every secret this job
+    # inherits. Those secrets are not declared, so they cannot be passed one
+    # by one from here.
+    uses: affinidi/pipeline-dart/.github/workflows/release.yaml@09fa35547ead0582193a159eef0ef6d7cab6764c # main 2026-11-25
     secrets: inherit
     with:
       flutter-version: '3.41.9'

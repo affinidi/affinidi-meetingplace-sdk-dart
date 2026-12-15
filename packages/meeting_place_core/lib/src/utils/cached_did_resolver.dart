@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:meta/meta.dart';
 import 'package:retry/retry.dart';
@@ -24,21 +23,6 @@ class CachedDidResolver implements DidResolver {
        _innerResolver = innerResolver;
 
   static final Map<String, _CacheEntry> _cache = {};
-
-  /// A read-only snapshot of the cached documents that have not expired,
-  /// keyed by the DID each was resolved for.
-  ///
-  /// Kept so existing readers still compile. Writing to it is no longer
-  /// supported: the cache is filled only by [resolveDid], so an entry
-  /// cannot be stored under a DID it was not resolved for.
-  @Deprecated(
-    'The DID document cache is internal to CachedDidResolver; this '
-    'read-only view will be removed in a future major version.',
-  )
-  static Map<String, DidDocument> get cacheDIDDocs => UnmodifiableMapView({
-    for (final entry in _cache.entries)
-      if (!entry.value.isExpired) entry.key: entry.value.document,
-  });
   static final int _maxRetryAttempts = 3;
   static final Duration _maxRetryDelay = const Duration(seconds: 2);
 

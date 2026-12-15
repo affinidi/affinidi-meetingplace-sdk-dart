@@ -41,31 +41,78 @@ void main() {
     verify(() => inner.resolveDid(victimDid)).called(1);
   });
 
-  test('cacheDIDDocs is a read-only view of the cached documents', () async {
-    final victimDoc = _docWithId(victimDid);
-    when(() => inner.resolveDid(victimDid)).thenAnswer((_) async => victimDoc);
-    await resolver.resolveDid(victimDid);
-
-    // ignore: deprecated_member_use_from_same_package
-    final view = CachedDidResolver.cacheDIDDocs;
-
-    expect(view, {victimDid: victimDoc});
-    expect(
-      () => view[attackerDid] = _docWithId(attackerDid),
-      throwsUnsupportedError,
-    );
-  });
-
   test('accepts a did:web document whose id names the same URL, and caches '
       'it under the requested DID', () async {
     const shortDid = 'did:web:mediator.example';
     const wellKnownDid = 'did:web:mediator.example:.well-known';
     final doc = _docWithId(wellKnownDid);
+    final wellKnownDoc = _docWithId(wellKnownDid);
     when(() => inner.resolveDid(shortDid)).thenAnswer((_) async => doc);
+    when(
+      () => inner.resolveDid(wellKnownDid),
+    ).thenAnswer((_) async => wellKnownDoc);
 
     expect(await resolver.resolveDid(shortDid), same(doc));
-    // ignore: deprecated_member_use_from_same_package
-    expect(CachedDidResolver.cacheDIDDocs.keys, [shortDid]);
+    expect(await resolver.resolveDid(shortDid), same(doc));
+    verify(() => inner.resolveDid(shortDid)).called(1);
+
+    // Not cached under the id the document declares.
+    expect(await resolver.resolveDid(wellKnownDid), same(wellKnownDoc));
+    verify(() => inner.resolveDid(wellKnownDid)).called(1);
+  });
+
+  group('with the default resolver', () {
+    late CachedDidResolver defaultResolver;
+    late PublicKey firstKey;
+    late PublicKey secondKey;
+
+    setUp(() async {
+      defaultResolver = CachedDidResolver(logger: _MockLogger());
+      final wallet = PersistentWallet(InMemoryKeyStore());
+      firstKey = (await wallet.generateKey(keyId: 'key-1')).publicKey;
+      secondKey = (await wallet.generateKey(keyId: 'key-2')).publicKey;
+    });
+
+    Future<void> expectResolvedAndCached(String did) async {
+      final document = await defaultResolver.resolveDid(did);
+      expect(document.id, did);
+      // did:key and did:peer documents are built fresh on every resolution,
+      // so getting the same instance back shows the cache served it.
+      expect(await defaultResolver.resolveDid(did), same(document));
+    }
+
+    test('resolves and caches a did:key', () async {
+      final did = DidKey.getDid(firstKey);
+      expect(did, startsWith('did:key:'));
+      await expectResolvedAndCached(did);
+    });
+
+    test('resolves and caches a did:peer:0', () async {
+      final did = DidPeer.getDid(verificationMethods: [firstKey]);
+      expect(did, startsWith('did:peer:0'));
+      await expectResolvedAndCached(did);
+    });
+
+    test('resolves and caches a did:peer:2 with a service', () async {
+      final did = DidPeer.getDid(
+        verificationMethods: [firstKey, secondKey],
+        relationships: {
+          VerificationRelationship.authentication: [0],
+          VerificationRelationship.keyAgreement: [1],
+        },
+        serviceEndpoints: [
+          ServiceEndpoint(
+            id: '#service',
+            type: const StringServiceType('DIDCommMessaging'),
+            serviceEndpoint: const StringEndpoint(
+              'https://mediator.example/didcomm',
+            ),
+          ),
+        ],
+      );
+      expect(did, startsWith('did:peer:2'));
+      await expectResolvedAndCached(did);
+    });
   });
 
   group('namesSameDocument', () {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:meeting_place_core/meeting_place_core.dart';
+import 'package:mutex/mutex.dart';
 import 'package:ssi/ssi.dart';
 
 import 'meeting_place_credentials_sdk_error_code.dart';
@@ -154,6 +155,7 @@ class MeetingPlaceCredentialsSDK {
       incomingVdipMessages: _credentialsVdipStreamManager.vrcMessages,
       parser: _vrcParser,
       logger: _logger,
+      isLocalDid: _isLocalDid,
     );
     _vrcClient = VrcExchangeClient(coreSDK: coreSDK, logger: _logger);
     _vrcProtocolHandler = VrcProtocolHandler(
@@ -163,7 +165,29 @@ class MeetingPlaceCredentialsSDK {
     );
 
     _vrcPersistenceSubscription = _vrcVdipStreamManager.receivedVrcs.listen(
-      (receivedVrc) => unawaited(_persistReceivedVrc(receivedVrc)),
+      (receivedVrc) => unawaited(
+        _persistReceivedVrc(receivedVrc).catchError((
+          Object error,
+          StackTrace stackTrace,
+        ) {
+          _logger.error(
+            'Failed to persist received VRC',
+            error: error,
+            stackTrace: stackTrace,
+            name: _className,
+          );
+        }),
+      ),
+      // Errors on the received-VRC stream are surfaced to consumers of
+      // [receivedVrcs]; persistence only logs them.
+      onError: (Object error, StackTrace stackTrace) {
+        _logger.error(
+          'Received VRC stream error',
+          error: error,
+          stackTrace: stackTrace,
+          name: _className,
+        );
+      },
     );
   }
 
@@ -193,6 +217,11 @@ class MeetingPlaceCredentialsSDK {
   late final VrcExchangeClient _vrcClient;
   late final VrcProtocolHandler _vrcProtocolHandler;
   StreamSubscription<VrcIssuance>? _vrcPersistenceSubscription;
+
+  /// Serialises the replay check and the write for every VRC store, so two
+  /// deliveries of the same VRC cannot both pass the check before either
+  /// writes.
+  final Mutex _vrcWriteLock = Mutex();
 
   // ---------------------------------------------------------------------------
   // Streams
@@ -461,25 +490,54 @@ class MeetingPlaceCredentialsSDK {
 
   /// Parses and stores a VRC for the given [StoreVrcRequest.referenceId].
   ///
+  /// For a VRC received on a channel, pass the other party's permanent
+  /// channel DID as the reference, the same reference the SDK uses when it
+  /// stores received VRCs itself.
+  ///
+  /// Storing the same VRC again for the same reference replaces it. A VRC
+  /// whose id is already stored for another reference is not moved: a peer
+  /// could otherwise replay a credential received on another channel.
+  ///
+  /// The channel id of the same channel is accepted as the reference too,
+  /// as earlier versions used it: a VRC already stored under that channel's
+  /// other-party DID keeps that reference, and the returned [Vrc] carries
+  /// it.
+  ///
+  /// Unlike VRCs the SDK stores itself, this does not require the VRC's
+  /// holder to be a local DID, so an app can also store a VRC it issued.
+  /// The signer is still bound to the credential's `from` party.
+  ///
   /// Throws [MeetingPlaceCredentialsSDKException] with
   /// [MeetingPlaceCredentialsSDKErrorCode.vrcInvalidCredential] if
-  /// [StoreVrcRequest.vcBlob] cannot be parsed as a valid VRC.
-  Future<Vrc> storeVrc(StoreVrcRequest params) =>
-      _withSdkExceptionHandling(() async {
-        final parsed = await parseVrc(vcBlob: params.vcBlob);
-        if (parsed == null) {
-          throw MeetingPlaceCredentialsSDKException.vrcInvalidCredential();
-        }
+  /// [StoreVrcRequest.vcBlob] cannot be parsed as a valid VRC, and with
+  /// [MeetingPlaceCredentialsSDKErrorCode.vrcStoredForAnotherReference] if
+  /// the VRC is already stored for another reference.
+  Future<Vrc> storeVrc(
+    StoreVrcRequest params,
+  ) => _withSdkExceptionHandling(() async {
+    final parsed = await parseVrc(vcBlob: params.vcBlob);
+    if (parsed == null) {
+      throw MeetingPlaceCredentialsSDKException.vrcInvalidCredential();
+    }
 
-        final vrc = parsed.toVrc(
-          referenceId: params.referenceId,
-          verifiedAt: params.verifiedAt,
-          receivedAt: params.receivedAt,
-          credentialFormat: params.credentialFormat,
-        );
-        await _vrcRepository.upsert(vrc);
-        return vrc;
-      });
+    final vrc = parsed.toVrc(
+      referenceId: params.referenceId,
+      verifiedAt: params.verifiedAt,
+      receivedAt: params.receivedAt,
+      credentialFormat: params.credentialFormat,
+    );
+    final stored = await _vrcWriteLock.protect(() async {
+      final referenceId = await _referenceToStoreVrcUnder(vrc);
+      if (referenceId == null) return null;
+      final stored = vrc.copyWith(referenceId: referenceId);
+      await _vrcRepository.upsert(stored);
+      return stored;
+    });
+    if (stored == null) {
+      throw MeetingPlaceCredentialsSDKException.vrcStoredForAnotherReference();
+    }
+    return stored;
+  });
 
   // ---------------------------------------------------------------------------
   // Outbound VRC operations
@@ -558,11 +616,75 @@ class MeetingPlaceCredentialsSDK {
       return;
     }
 
+    // The channel was found by the sender's permanent channel DID, which is
+    // the reference [storeVrc] documents for VRCs received on a channel.
     final vrc = vrcIssuance.parsedCredential.toVrc(
-      referenceId: channel.id,
+      referenceId: vrcIssuance.senderDid,
       receivedAt: DateTime.now().toUtc(),
       credentialFormat: vrcIssuance.credentialFormat,
     );
-    await _vrcRepository.upsert(vrc);
+
+    await _vrcWriteLock.protect(() async {
+      final referenceId = await _referenceToStoreVrcUnder(vrc);
+      if (referenceId == null) {
+        _logger.warning(
+          'Skipping VRC persistence: credential already stored for another '
+          'channel',
+        );
+        return;
+      }
+      await _vrcRepository.upsert(vrc.copyWith(referenceId: referenceId));
+    });
+  }
+
+  /// The reference [vrc] may be stored under, or `null` if it must not be
+  /// written. A peer must not be able to move or overwrite a VRC that was
+  /// received on another channel by replaying it, so a VRC whose id is
+  /// already stored may only be written again for the same channel.
+  ///
+  /// Earlier versions referenced received VRCs by the channel id instead of
+  /// the other party's permanent channel DID. Both name the same channel:
+  /// - a stored copy under the channel id is rewritten to the DID;
+  /// - a write under the channel id keeps the stored copy's DID.
+  ///
+  /// Must be called under [_vrcWriteLock], with the write that follows.
+  Future<String?> _referenceToStoreVrcUnder(Vrc vrc) async {
+    final existing = await _vrcRepository.getById(vrc.id);
+    if (existing == null || existing.referenceId == vrc.referenceId) {
+      return vrc.referenceId;
+    }
+
+    final channelOfNewReference = await _coreSDK
+        .findChannelByOtherPartyPermanentDid(vrc.referenceId);
+    if (channelOfNewReference != null &&
+        existing.referenceId == channelOfNewReference.id) {
+      return vrc.referenceId;
+    }
+
+    final channelOfStoredReference = await _coreSDK
+        .findChannelByOtherPartyPermanentDid(existing.referenceId);
+    if (channelOfStoredReference != null &&
+        vrc.referenceId == channelOfStoredReference.id) {
+      return existing.referenceId;
+    }
+
+    return null;
+  }
+
+  /// Whether this wallet holds the keys for [did].
+  ///
+  /// Only a missing key pair means "not local". Any other error, such as a
+  /// key-store failure, is rethrown so the VRC is not silently dropped as
+  /// if it named a foreign holder.
+  Future<bool> _isLocalDid(String did) async {
+    try {
+      await _coreSDK.getDidManager(did);
+      return true;
+    } on MeetingPlaceCoreSDKException catch (e) {
+      if (e.code == MeetingPlaceCoreSDKErrorCode.keyPairNotFoundError.value) {
+        return false;
+      }
+      rethrow;
+    }
   }
 }

@@ -422,11 +422,125 @@ void main() {
       when(
         () => mockCoreSDK.findChannelByOtherPartyPermanentDid(any()),
       ).thenAnswer((_) async => null);
+      // The VRC fixture is issued to did:key:peer, which is the local DID.
+      when(
+        () => mockCoreSDK.getDidManager('did:key:peer'),
+      ).thenAnswer((_) async => MockDidManager());
     });
 
     tearDown(() async {
       await channelAttachmentsCtrl.close();
       await vdipMessagesCtrl.close();
+    });
+
+    test('drops a VRC whose holder is not a local DID', () async {
+      when(() => mockCoreSDK.getDidManager('did:key:peer')).thenThrow(
+        MeetingPlaceCoreSDKException(
+          message: 'key pair not found',
+          code: MeetingPlaceCoreSDKErrorCode.keyPairNotFoundError.value,
+          innerException: Exception('key pair not found'),
+        ),
+      );
+      final sdk = MeetingPlaceCredentialsSDK(
+        coreSDK: mockCoreSDK,
+        rCardRepository: mockRepo,
+        vrcRepository: mockVrcRepo,
+      );
+      final events = <VrcIssuance>[];
+      final sub = sdk.receivedVrcs.listen(events.add);
+
+      vdipMessagesCtrl.add(
+        PlainTextMessage(
+          id: 'msg-forwarded',
+          type: VdipIssuedCredentialMessage.messageType,
+          from: 'did:key:sender',
+          body: {
+            'credential': signedVrcBlob,
+            'credential_format': CredentialsSDKConstants.w3cLdV1,
+          },
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(events, isEmpty);
+      expect(sdk.consumePendingVrc('did:key:sender'), isNull);
+
+      await sub.cancel();
+      await sdk.dispose();
+    });
+
+    test('surfaces a key-store failure instead of treating the holder as '
+        'foreign', () async {
+      final failure = Exception('key store unavailable');
+      when(() => mockCoreSDK.getDidManager('did:key:peer')).thenThrow(failure);
+      final sdk = MeetingPlaceCredentialsSDK(
+        coreSDK: mockCoreSDK,
+        rCardRepository: mockRepo,
+        vrcRepository: mockVrcRepo,
+      );
+      final events = <VrcIssuance>[];
+      final errors = <Object>[];
+      final sub = sdk.receivedVrcs.listen(events.add, onError: errors.add);
+
+      vdipMessagesCtrl.add(
+        PlainTextMessage(
+          id: 'msg-key-store',
+          type: VdipIssuedCredentialMessage.messageType,
+          from: 'did:key:sender',
+          body: {
+            'credential': signedVrcBlob,
+            'credential_format': CredentialsSDKConstants.w3cLdV1,
+          },
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(events, isEmpty);
+      expect(errors, hasLength(1));
+      verifyNever(() => mockVrcRepo.upsert(any()));
+
+      await sub.cancel();
+      await sdk.dispose();
+    });
+
+    test('surfaces a core SDK error other than a missing key pair, only on '
+        'the received VRC stream', () async {
+      final failure = MeetingPlaceCoreSDKException(
+        message: 'key store unavailable',
+        code: 'key_store_unavailable',
+        innerException: Exception('key store unavailable'),
+      );
+      when(() => mockCoreSDK.getDidManager('did:key:peer')).thenThrow(failure);
+      final sdk = MeetingPlaceCredentialsSDK(
+        coreSDK: mockCoreSDK,
+        rCardRepository: mockRepo,
+        vrcRepository: mockVrcRepo,
+      );
+      final requestErrors = <Object>[];
+      final requestSub = sdk.receivedVrcRequests.listen(
+        (_) {},
+        onError: requestErrors.add,
+      );
+      final receivedError = sdk.receivedVrcs.first;
+
+      vdipMessagesCtrl.add(
+        PlainTextMessage(
+          id: 'msg-core-error',
+          type: VdipIssuedCredentialMessage.messageType,
+          from: 'did:key:sender',
+          body: {
+            'credential': signedVrcBlob,
+            'credential_format': CredentialsSDKConstants.w3cLdV1,
+          },
+        ),
+      );
+
+      await expectLater(receivedError, throwsA(same(failure)));
+      expect(requestErrors, isEmpty);
+      verifyNever(() => mockVrcRepo.upsert(any()));
+
+      await requestSub.cancel();
+      await sdk.dispose();
     });
 
     test('emits a typed VRC request and caches it by sender DID', () async {
@@ -628,6 +742,13 @@ void main() {
         () => mockVrcRepo.countByHolderDid(any()),
       ).thenAnswer((_) async => 0);
       when(() => mockVrcRepo.deleteById(any())).thenAnswer((_) async {});
+      when(
+        () => mockCoreSDK.findChannelByOtherPartyPermanentDid(any()),
+      ).thenAnswer((_) async => null);
+      // The VRC fixture is issued to did:key:peer, which is the local DID.
+      when(
+        () => mockCoreSDK.getDidManager('did:key:peer'),
+      ).thenAnswer((_) async => MockDidManager());
     });
 
     tearDown(() async {
@@ -695,6 +816,368 @@ void main() {
       verify(() => mockVrcRepo.upsert(any())).called(greaterThanOrEqualTo(1));
       await sdk.dispose();
     });
+
+    test('received VRC is stored under the sender DID', () async {
+      final sdk = MeetingPlaceCredentialsSDK(
+        coreSDK: mockCoreSDK,
+        rCardRepository: mockRCardRepo,
+        vrcRepository: mockVrcRepo,
+      );
+      final channel = MockChannel();
+      when(() => channel.id).thenReturn('channel-1');
+      when(
+        () => mockCoreSDK.findChannelByOtherPartyPermanentDid('did:key:sender'),
+      ).thenAnswer((_) async => channel);
+
+      vdipMessagesCtrl.add(
+        PlainTextMessage(
+          id: 'msg-ref',
+          type: VdipIssuedCredentialMessage.messageType,
+          from: 'did:key:sender',
+          body: {
+            'credential': signedVrcBlob,
+            'credential_format': CredentialsSDKConstants.w3cLdV1,
+          },
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      final stored =
+          verify(() => mockVrcRepo.upsert(captureAny())).captured.single as Vrc;
+      expect(stored.referenceId, 'did:key:sender');
+      await sdk.dispose();
+    });
+
+    test(
+      'received VRC replaces the copy the app stored for the same sender',
+      () async {
+        final sdk = MeetingPlaceCredentialsSDK(
+          coreSDK: mockCoreSDK,
+          rCardRepository: mockRCardRepo,
+          vrcRepository: mockVrcRepo,
+        );
+        final appStored = await sdk.storeVrc(
+          StoreVrcRequest(vcBlob: signedVrcBlob, referenceId: 'did:key:sender'),
+        );
+        when(
+          () => mockVrcRepo.getById(appStored.id),
+        ).thenAnswer((_) async => appStored);
+        final channel = MockChannel();
+        when(() => channel.id).thenReturn('channel-1');
+        when(
+          () =>
+              mockCoreSDK.findChannelByOtherPartyPermanentDid('did:key:sender'),
+        ).thenAnswer((_) async => channel);
+
+        vdipMessagesCtrl.add(
+          PlainTextMessage(
+            id: 'msg-same',
+            type: VdipIssuedCredentialMessage.messageType,
+            from: 'did:key:sender',
+            body: {
+              'credential': signedVrcBlob,
+              'credential_format': CredentialsSDKConstants.w3cLdV1,
+            },
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+
+        verify(() => mockVrcRepo.upsert(any())).called(2);
+        await sdk.dispose();
+      },
+    );
+
+    test('storeVrc does not move a VRC stored for another reference', () async {
+      final sdk = MeetingPlaceCredentialsSDK(
+        coreSDK: mockCoreSDK,
+        rCardRepository: mockRCardRepo,
+        vrcRepository: mockVrcRepo,
+      );
+      final storedVrc = (await sdk.parseVrc(
+        vcBlob: signedVrcBlob,
+      ))!.toVrc(referenceId: 'did:key:original');
+      when(
+        () => mockVrcRepo.getById(storedVrc.id),
+      ).thenAnswer((_) async => storedVrc);
+      final channel = MockChannel();
+      when(() => channel.id).thenReturn('attacker-channel');
+      when(
+        () =>
+            mockCoreSDK.findChannelByOtherPartyPermanentDid('did:key:attacker'),
+      ).thenAnswer((_) async => channel);
+
+      await expectLater(
+        sdk.storeVrc(
+          StoreVrcRequest(
+            vcBlob: signedVrcBlob,
+            referenceId: 'did:key:attacker',
+          ),
+        ),
+        throwsA(
+          isA<MeetingPlaceCredentialsSDKException>().having(
+            (e) => e.code,
+            'code',
+            MeetingPlaceCredentialsSDKErrorCode.vrcStoredForAnotherReference,
+          ),
+        ),
+      );
+      verifyNever(() => mockVrcRepo.upsert(any()));
+    });
+
+    test('storeVrc replaces a VRC stored for the same reference', () async {
+      final sdk = MeetingPlaceCredentialsSDK(
+        coreSDK: mockCoreSDK,
+        rCardRepository: mockRCardRepo,
+        vrcRepository: mockVrcRepo,
+      );
+      final storedVrc = (await sdk.parseVrc(
+        vcBlob: signedVrcBlob,
+      ))!.toVrc(referenceId: 'did:key:sender');
+      when(
+        () => mockVrcRepo.getById(storedVrc.id),
+      ).thenAnswer((_) async => storedVrc);
+
+      await sdk.storeVrc(
+        StoreVrcRequest(vcBlob: signedVrcBlob, referenceId: 'did:key:sender'),
+      );
+
+      verify(() => mockVrcRepo.upsert(any())).called(1);
+    });
+
+    test(
+      'storeVrc replaces a VRC stored earlier under the channel id',
+      () async {
+        final sdk = MeetingPlaceCredentialsSDK(
+          coreSDK: mockCoreSDK,
+          rCardRepository: mockRCardRepo,
+          vrcRepository: mockVrcRepo,
+        );
+        final storedVrc = (await sdk.parseVrc(
+          vcBlob: signedVrcBlob,
+        ))!.toVrc(referenceId: 'channel-1');
+        when(
+          () => mockVrcRepo.getById(storedVrc.id),
+        ).thenAnswer((_) async => storedVrc);
+        final channel = MockChannel();
+        when(() => channel.id).thenReturn('channel-1');
+        when(
+          () =>
+              mockCoreSDK.findChannelByOtherPartyPermanentDid('did:key:sender'),
+        ).thenAnswer((_) async => channel);
+
+        await sdk.storeVrc(
+          StoreVrcRequest(vcBlob: signedVrcBlob, referenceId: 'did:key:sender'),
+        );
+
+        verify(() => mockVrcRepo.upsert(any())).called(1);
+      },
+    );
+
+    test(
+      'received VRC does not move a VRC stored for another channel',
+      () async {
+        final sdk = MeetingPlaceCredentialsSDK(
+          coreSDK: mockCoreSDK,
+          rCardRepository: mockRCardRepo,
+          vrcRepository: mockVrcRepo,
+        );
+        final storedVrc = (await sdk.parseVrc(
+          vcBlob: signedVrcBlob,
+        ))!.toVrc(referenceId: 'original-channel');
+        when(
+          () => mockVrcRepo.getById(storedVrc.id),
+        ).thenAnswer((_) async => storedVrc);
+        final channel = MockChannel();
+        when(() => channel.id).thenReturn('attacker-channel');
+        when(
+          () =>
+              mockCoreSDK.findChannelByOtherPartyPermanentDid('did:key:sender'),
+        ).thenAnswer((_) async => channel);
+
+        vdipMessagesCtrl.add(
+          PlainTextMessage(
+            id: 'msg-replay',
+            type: VdipIssuedCredentialMessage.messageType,
+            from: 'did:key:sender',
+            body: {
+              'credential': signedVrcBlob,
+              'credential_format': CredentialsSDKConstants.w3cLdV1,
+            },
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+
+        verifyNever(() => mockVrcRepo.upsert(any()));
+        await sdk.dispose();
+      },
+    );
+
+    test(
+      'storeVrc under the legacy channel id keeps the stored DID reference',
+      () async {
+        final sdk = MeetingPlaceCredentialsSDK(
+          coreSDK: mockCoreSDK,
+          rCardRepository: mockRCardRepo,
+          vrcRepository: mockVrcRepo,
+        );
+        final storedVrc = (await sdk.parseVrc(
+          vcBlob: signedVrcBlob,
+        ))!.toVrc(referenceId: 'did:key:sender');
+        when(
+          () => mockVrcRepo.getById(storedVrc.id),
+        ).thenAnswer((_) async => storedVrc);
+        final channel = MockChannel();
+        when(() => channel.id).thenReturn('channel-1');
+        when(
+          () =>
+              mockCoreSDK.findChannelByOtherPartyPermanentDid('did:key:sender'),
+        ).thenAnswer((_) async => channel);
+
+        final vrc = await sdk.storeVrc(
+          StoreVrcRequest(vcBlob: signedVrcBlob, referenceId: 'channel-1'),
+        );
+
+        expect(vrc.referenceId, 'did:key:sender');
+        final written =
+            verify(() => mockVrcRepo.upsert(captureAny())).captured.single
+                as Vrc;
+        expect(written.referenceId, 'did:key:sender');
+      },
+    );
+
+    test(
+      'concurrent stores of the same VRC keep only the first reference',
+      () async {
+        // A repository whose read is slow enough that, without serialisation,
+        // both stores would read "not stored" before either writes.
+        final rows = <String, Vrc>{};
+        when(() => mockVrcRepo.getById(any())).thenAnswer((invocation) async {
+          final row = rows[invocation.positionalArguments.single as String];
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          return row;
+        });
+        when(() => mockVrcRepo.upsert(any())).thenAnswer((invocation) async {
+          final vrc = invocation.positionalArguments.single as Vrc;
+          rows[vrc.id] = vrc;
+        });
+        final sdk = MeetingPlaceCredentialsSDK(
+          coreSDK: mockCoreSDK,
+          rCardRepository: mockRCardRepo,
+          vrcRepository: mockVrcRepo,
+        );
+
+        final results = await Future.wait([
+          sdk
+              .storeVrc(
+                StoreVrcRequest(
+                  vcBlob: signedVrcBlob,
+                  referenceId: 'did:key:a',
+                ),
+              )
+              .then<Object>((vrc) => vrc, onError: (Object e) => e),
+          sdk
+              .storeVrc(
+                StoreVrcRequest(
+                  vcBlob: signedVrcBlob,
+                  referenceId: 'did:key:b',
+                ),
+              )
+              .then<Object>((vrc) => vrc, onError: (Object e) => e),
+        ]);
+
+        expect(results.whereType<Vrc>(), hasLength(1));
+        expect(
+          results.whereType<MeetingPlaceCredentialsSDKException>().single.code,
+          MeetingPlaceCredentialsSDKErrorCode.vrcStoredForAnotherReference,
+        );
+        expect(rows.values.single.referenceId, 'did:key:a');
+        verify(() => mockVrcRepo.upsert(any())).called(1);
+      },
+    );
+
+    test(
+      'concurrent deliveries of the same VRC on two channels keep the first',
+      () async {
+        final rows = <String, Vrc>{};
+        when(() => mockVrcRepo.getById(any())).thenAnswer((invocation) async {
+          final row = rows[invocation.positionalArguments.single as String];
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          return row;
+        });
+        when(() => mockVrcRepo.upsert(any())).thenAnswer((invocation) async {
+          final vrc = invocation.positionalArguments.single as Vrc;
+          rows[vrc.id] = vrc;
+        });
+        for (final sender in ['did:key:first', 'did:key:second']) {
+          final channel = MockChannel();
+          when(() => channel.id).thenReturn('channel-of-$sender');
+          when(
+            () => mockCoreSDK.findChannelByOtherPartyPermanentDid(sender),
+          ).thenAnswer((_) async => channel);
+        }
+        final sdk = MeetingPlaceCredentialsSDK(
+          coreSDK: mockCoreSDK,
+          rCardRepository: mockRCardRepo,
+          vrcRepository: mockVrcRepo,
+        );
+
+        for (final sender in ['did:key:first', 'did:key:second']) {
+          vdipMessagesCtrl.add(
+            PlainTextMessage(
+              id: 'msg-$sender',
+              type: VdipIssuedCredentialMessage.messageType,
+              from: sender,
+              body: {
+                'credential': signedVrcBlob,
+                'credential_format': CredentialsSDKConstants.w3cLdV1,
+              },
+            ),
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+
+        expect(rows.values.single.referenceId, 'did:key:first');
+        verify(() => mockVrcRepo.upsert(any())).called(1);
+        await sdk.dispose();
+      },
+    );
+
+    test(
+      'logs instead of throwing when persisting a received VRC fails',
+      () async {
+        when(
+          () => mockVrcRepo.getById(any()),
+        ).thenThrow(Exception('repository unavailable'));
+        final channel = MockChannel();
+        when(() => channel.id).thenReturn('channel-1');
+        when(
+          () =>
+              mockCoreSDK.findChannelByOtherPartyPermanentDid('did:key:sender'),
+        ).thenAnswer((_) async => channel);
+        final sdk = MeetingPlaceCredentialsSDK(
+          coreSDK: mockCoreSDK,
+          rCardRepository: mockRCardRepo,
+          vrcRepository: mockVrcRepo,
+        );
+
+        vdipMessagesCtrl.add(
+          PlainTextMessage(
+            id: 'msg-repo-fail',
+            type: VdipIssuedCredentialMessage.messageType,
+            from: 'did:key:sender',
+            body: {
+              'credential': signedVrcBlob,
+              'credential_format': CredentialsSDKConstants.w3cLdV1,
+            },
+          ),
+        );
+        // An unhandled async error would fail this test.
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+
+        verifyNever(() => mockVrcRepo.upsert(any()));
+        await sdk.dispose();
+      },
+    );
   });
 
   group('MeetingPlaceCredentialsSDK VRC protocol helpers', () {
@@ -705,7 +1188,7 @@ void main() {
     late StreamController<ChannelAttachmentEvent> channelAttachmentsCtrl;
     late StreamController<PlainTextMessage> vdipMessagesCtrl;
     late MeetingPlaceCredentialsSDK sdk;
-    late String signedVrcBlob;
+    late String peerVrcBlob;
     late DidKeyManager issuerManager;
     late String issuerDid;
 
@@ -717,15 +1200,24 @@ void main() {
       final didDoc = await issuerManager.getDidDocument();
       issuerDid = didDoc.id;
 
-      final signed = await CredentialBuilder.buildVrc(
-        issuerDid: issuerDid,
-        subject: VrcCredentialSubject(
-          from: VrcParty(did: issuerDid, name: 'Alice'),
-          to: const VrcParty(did: 'did:key:peer', name: 'Bob'),
-        ),
-        issuerDidManager: issuerManager,
+      // A VRC issued by the remote peer to the local identity (issuerDid).
+      final peerWallet = PersistentWallet(InMemoryKeyStore());
+      final peerManager = DidKeyManager(
+        wallet: peerWallet,
+        store: InMemoryDidStore(),
       );
-      signedVrcBlob = jsonEncode(signed.toJson());
+      final peerKeyPair = await peerWallet.generateKey();
+      await peerManager.addVerificationMethod(peerKeyPair.id);
+      final peerDid = (await peerManager.getDidDocument()).id;
+      final peerSigned = await CredentialBuilder.buildVrc(
+        issuerDid: peerDid,
+        subject: VrcCredentialSubject(
+          from: VrcParty(did: peerDid, name: 'Bob'),
+          to: VrcParty(did: issuerDid, name: 'Alice'),
+        ),
+        issuerDidManager: peerManager,
+      );
+      peerVrcBlob = jsonEncode(peerSigned.toJson());
     });
 
     setUp(() {
@@ -823,7 +1315,7 @@ void main() {
         final outcome = await sdk.handleReceivedVrc(
           ReceivedVrcParams(
             permanentChannelDid: 'channel-1',
-            vcBlob: signedVrcBlob,
+            vcBlob: peerVrcBlob,
             exchangeState: const VrcExchangeState(
               hasVrcExchangeInitiated: false,
               hasVrcRequestReceived: true,
@@ -899,7 +1391,7 @@ void main() {
         final outcome = await sdk.handleReceivedVrc(
           ReceivedVrcParams(
             permanentChannelDid: 'did:key:peer',
-            vcBlob: signedVrcBlob,
+            vcBlob: peerVrcBlob,
             exchangeState: const VrcExchangeState(
               hasVrcExchangeInitiated: true,
               hasVrcRequestReceived: false,
@@ -982,7 +1474,7 @@ void main() {
         final outcome = await sdk.handleReceivedVrc(
           ReceivedVrcParams(
             permanentChannelDid: 'did:key:peer',
-            vcBlob: signedVrcBlob,
+            vcBlob: peerVrcBlob,
             exchangeState: const VrcExchangeState(
               hasVrcExchangeInitiated: true,
               hasVrcRequestReceived: false,

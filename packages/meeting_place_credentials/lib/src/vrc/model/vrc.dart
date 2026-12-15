@@ -24,8 +24,10 @@ class Vrc {
   /// Raw serialised VC JSON as received or produced by a credential builder.
   final String vcBlob;
 
-  /// App-defined reference identifier used to correlate this VRC with its
-  /// exchange context (e.g. a channel DID or proposal ID).
+  /// Reference identifier used to correlate this VRC with its exchange
+  /// context. For a VRC received on a channel this is the other party's
+  /// permanent channel DID, which is what the SDK stores for VRCs it
+  /// persists itself.
   final String referenceId;
 
   /// DID of the credential holder, taken from the `to` party of the

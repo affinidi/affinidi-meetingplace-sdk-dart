@@ -10,6 +10,10 @@ enum MeetingPlaceCredentialsSDKErrorCode {
   /// The VRC VC is missing a `credentialSubject` entry.
   vrcMissingCredentialSubject('credentials_vrc_missing_credential_subject'),
 
+  /// A VRC with the same id is already stored for another reference, so it
+  /// was not replaced.
+  vrcStoredForAnotherReference('credentials_vrc_stored_for_another_reference'),
+
   /// The channel or sender DID is missing when sending a VRC.
   sendVrcMissingChannel('credentials_send_vrc_missing_channel'),
 

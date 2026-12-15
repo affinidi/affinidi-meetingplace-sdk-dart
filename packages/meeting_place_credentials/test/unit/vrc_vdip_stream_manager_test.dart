@@ -32,15 +32,43 @@ void main() {
       signedVrcBlob = jsonEncode(vc.toJson());
     });
 
-    VrcVdipStreamManager makeManager(StreamController<PlainTextMessage> ctrl) {
+    VrcVdipStreamManager makeManager(
+      StreamController<PlainTextMessage> ctrl, {
+      Set<String> localDids = const {'did:key:peer'},
+    }) {
       return VrcVdipStreamManager(
         incomingVdipMessages: ctrl.stream,
         parser: VrcParser(),
         logger: DefaultMeetingPlaceCoreSDKLogger(
           className: 'VrcVdipStreamManagerTest',
         ),
+        isLocalDid: (did) async => localDids.contains(did),
       );
     }
+
+    test('drops an issued VRC whose holder is not a local DID', () async {
+      final ctrl = StreamController<PlainTextMessage>();
+      final manager = makeManager(ctrl, localDids: const {'did:key:me'});
+      final events = <VrcIssuance>[];
+      final sub = manager.receivedVrcs.listen(events.add);
+
+      ctrl.add(
+        PlainTextMessage(
+          id: 'msg-forwarded',
+          type: VdipIssuedCredentialMessage.messageType,
+          from: 'did:key:sender',
+          body: {'credential': signedVrcBlob},
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(events, isEmpty);
+      expect(manager.consumePendingVrc('did:key:sender'), isNull);
+
+      await sub.cancel();
+      await manager.close();
+      await ctrl.close();
+    });
 
     test(
       'emits ReceivedVrcRequest for a valid request issuance message',

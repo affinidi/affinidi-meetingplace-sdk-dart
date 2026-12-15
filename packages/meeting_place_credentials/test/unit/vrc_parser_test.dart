@@ -75,6 +75,43 @@ void main() {
           expect(result, isNotNull);
         },
       );
+
+      test(
+        'returns null when the signer is not the subject from party',
+        () async {
+          // Signed with the issuer's own key, but claims a different party
+          // issued it.
+          final signed = await CredentialBuilder.buildVrc(
+            issuerDid: issuerDid,
+            subject: const VrcCredentialSubject(
+              from: VrcParty(did: 'did:key:z6MkSomeoneElse', name: 'Mallory'),
+              to: VrcParty(did: 'did:key:z6MkTestCounterpart', name: 'Bob'),
+            ),
+            issuerDidManager: issuerManager,
+          );
+
+          final result = await parser.parse(
+            vcBlob: jsonEncode(signed.toJson()),
+          );
+
+          expect(result, isNull);
+        },
+      );
+
+      test('returns null when from and to are the same party', () async {
+        final signed = await CredentialBuilder.buildVrc(
+          issuerDid: issuerDid,
+          subject: VrcCredentialSubject(
+            from: VrcParty(did: issuerDid, name: 'Alice'),
+            to: VrcParty(did: issuerDid, name: 'Alice'),
+          ),
+          issuerDidManager: issuerManager,
+        );
+
+        final result = await parser.parse(vcBlob: jsonEncode(signed.toJson()));
+
+        expect(result, isNull);
+      });
     });
   });
 }

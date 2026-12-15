@@ -10,7 +10,7 @@ void main() async {
 
   test('register offer fails using existing mnemonic', () async {
     final device = Device(
-      deviceToken: 'sample',
+      deviceToken: randomDeviceToken(),
       platformType: PlatformType.didcomm,
     );
 

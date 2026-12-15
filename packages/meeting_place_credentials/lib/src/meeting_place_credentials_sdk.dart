@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:meeting_place_core/meeting_place_core.dart';
+import 'package:mutex/mutex.dart';
 import 'package:ssi/ssi.dart';
 
 import 'meeting_place_credentials_sdk_error_code.dart';
@@ -154,6 +155,7 @@ class MeetingPlaceCredentialsSDK {
       incomingVdipMessages: _credentialsVdipStreamManager.vrcMessages,
       parser: _vrcParser,
       logger: _logger,
+      isLocalDid: _isLocalDid,
     );
     _vrcClient = VrcExchangeClient(coreSDK: coreSDK, logger: _logger);
     _vrcProtocolHandler = VrcProtocolHandler(
@@ -163,7 +165,29 @@ class MeetingPlaceCredentialsSDK {
     );
 
     _vrcPersistenceSubscription = _vrcVdipStreamManager.receivedVrcs.listen(
-      (receivedVrc) => unawaited(_persistReceivedVrc(receivedVrc)),
+      (receivedVrc) => unawaited(
+        _persistReceivedVrc(receivedVrc).catchError((
+          Object error,
+          StackTrace stackTrace,
+        ) {
+          _logger.error(
+            'Failed to persist received VRC',
+            error: error,
+            stackTrace: stackTrace,
+            name: _className,
+          );
+        }),
+      ),
+      // Errors on the received-VRC stream are surfaced to consumers of
+      // [receivedVrcs]; persistence only logs them.
+      onError: (Object error, StackTrace stackTrace) {
+        _logger.error(
+          'Received VRC stream error',
+          error: error,
+          stackTrace: stackTrace,
+          name: _className,
+        );
+      },
     );
   }
 
@@ -193,6 +217,11 @@ class MeetingPlaceCredentialsSDK {
   late final VrcExchangeClient _vrcClient;
   late final VrcProtocolHandler _vrcProtocolHandler;
   StreamSubscription<VrcIssuance>? _vrcPersistenceSubscription;
+
+  /// Serialises the "already stored" check and the write for received
+  /// VRCs, so two deliveries of the same VRC cannot both pass the check
+  /// before either writes.
+  final Mutex _vrcWriteLock = Mutex();
 
   // ---------------------------------------------------------------------------
   // Streams
@@ -461,6 +490,9 @@ class MeetingPlaceCredentialsSDK {
 
   /// Parses and stores a VRC for the given [StoreVrcRequest.referenceId].
   ///
+  /// The VRC must be signed by its issuer, and the issuer must be the
+  /// credential's `from` party.
+  ///
   /// Throws [MeetingPlaceCredentialsSDKException] with
   /// [MeetingPlaceCredentialsSDKErrorCode.vrcInvalidCredential] if
   /// [StoreVrcRequest.vcBlob] cannot be parsed as a valid VRC.
@@ -558,11 +590,44 @@ class MeetingPlaceCredentialsSDK {
       return;
     }
 
+    // The channel was found by the sender's permanent channel DID, which is
+    // the reference [storeVrc] documents for VRCs received on a channel.
     final vrc = vrcIssuance.parsedCredential.toVrc(
       referenceId: channel.id,
       receivedAt: DateTime.now().toUtc(),
       credentialFormat: vrcIssuance.credentialFormat,
     );
-    await _vrcRepository.upsert(vrc);
+
+    // A received VRC is only ever added. One already stored, for this
+    // channel or another, is left as is, so a peer cannot move or overwrite
+    // a stored VRC by sending it again. The lock keeps two deliveries of the
+    // same VRC from both passing the check before either writes.
+    await _vrcWriteLock.protect(() async {
+      if (await _vrcRepository.getById(vrc.id) != null) {
+        _logger.info(
+          'Skipping VRC persistence: credential already stored',
+          name: _className,
+        );
+        return;
+      }
+      await _vrcRepository.upsert(vrc);
+    });
+  }
+
+  /// Whether this wallet holds the keys for [did].
+  ///
+  /// Only a missing key pair means "not local". Any other error, such as a
+  /// key-store failure, is rethrown so the VRC is not silently dropped as
+  /// if it named a foreign holder.
+  Future<bool> _isLocalDid(String did) async {
+    try {
+      await _coreSDK.getDidManager(did);
+      return true;
+    } on MeetingPlaceCoreSDKException catch (e) {
+      if (e.code == MeetingPlaceCoreSDKErrorCode.keyPairNotFoundError.value) {
+        return false;
+      }
+      rethrow;
+    }
   }
 }

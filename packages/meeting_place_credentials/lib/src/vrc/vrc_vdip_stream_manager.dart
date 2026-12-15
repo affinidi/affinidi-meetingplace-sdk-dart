@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:affinidi_tdk_vdip/affinidi_tdk_vdip.dart';
 import 'package:meeting_place_core/meeting_place_core.dart';
 
+import 'model/vrc_credential_subject.dart';
 import 'model/vrc_issuance.dart';
 import 'model/vrc_request.dart';
 import 'parser/vrc_parser.dart';
@@ -11,24 +12,44 @@ import 'parser/vrc_parser.dart';
 class VrcVdipStreamManager {
   /// Creates a [VrcVdipStreamManager] that subscribes to
   /// [incomingVdipMessages] and routes VRC messages to the appropriate streams.
+  ///
+  /// [isLocalDid] must return `true` only for DIDs whose keys this wallet
+  /// holds. An issued VRC is accepted only when it names such a DID as its
+  /// holder (`credentialSubject.to`). If handling a message fails, for
+  /// example because [isLocalDid] throws, the message is dropped and the
+  /// failure is logged.
   VrcVdipStreamManager({
     required Stream<PlainTextMessage> incomingVdipMessages,
     required VrcParser parser,
     required MeetingPlaceCoreSDKLogger logger,
+    required Future<bool> Function(String did) isLocalDid,
   }) : _parser = parser,
-       _logger = logger {
+       _logger = logger,
+       _isLocalDid = isLocalDid {
     _requestController = StreamController<VrcRequest>.broadcast();
     _receivedVrcController = StreamController<VrcIssuance>.broadcast();
     _requests = _requestController.stream;
     _receivedVrcs = _receivedVrcController.stream;
     _subscription = incomingVdipMessages.listen(
-      (message) => unawaited(_handleMessage(message)),
+      (message) => unawaited(
+        _handleMessage(message).catchError((
+          Object error,
+          StackTrace stackTrace,
+        ) {
+          _logger.error(
+            'Failed to handle VRC message',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }),
+      ),
       onError: _handleError,
     );
   }
 
   final VrcParser _parser;
   final MeetingPlaceCoreSDKLogger _logger;
+  final Future<bool> Function(String did) _isLocalDid;
   late final StreamController<VrcRequest> _requestController;
   late final StreamController<VrcIssuance> _receivedVrcController;
   late final StreamSubscription<PlainTextMessage> _subscription;
@@ -137,6 +158,15 @@ class VrcVdipStreamManager {
 
     final parsedCredential = await _parser.parse(vcBlob: vcBlob);
     if (parsedCredential == null) {
+      return null;
+    }
+
+    final subjectJson = parsedCredential.credentialSubject.firstOrNull;
+    final holderDid = subjectJson == null
+        ? null
+        : VrcCredentialSubject.fromJson(subjectJson).to.did;
+    if (holderDid == null || !await _isLocalDid(holderDid)) {
+      _logger.warning('Skipping issued VRC whose holder is not a local DID');
       return null;
     }
 

@@ -1,8 +1,10 @@
 import 'package:matrix/matrix.dart' as matrix;
 import 'package:meeting_place_chat/meeting_place_chat.dart';
+import 'package:meeting_place_core/meeting_place_core.dart';
 import 'package:meeting_place_matrix/src/call/mpx_call_event_type.dart';
 import 'package:meeting_place_matrix/src/chat/meeting_place_matrix_chat_sdk.dart';
 import 'package:meeting_place_matrix/src/entity/call_outcome_record.dart';
+import 'package:meeting_place_matrix/src/matrix_incoming_message.dart';
 import 'package:meeting_place_matrix/src/transport/matrix/incoming/incoming_room_event_router.dart';
 import 'package:meeting_place_matrix/src/transport/matrix/matrix_media_attachment.dart';
 import 'package:mocktail/mocktail.dart';
@@ -255,6 +257,101 @@ void main() {
           verify(() => memberLeftHandler.handle(captureAny())).captured.single
               as IncomingChatEvent;
       expect(captured.targetDid, isNull);
+    });
+
+    test('a member leaving on their own is sent as the resolved member DID '
+        'when the transport knows only their Matrix user ID', () async {
+      // A member who joined after the subscription started: the transport
+      // could not resolve their DID and passes the raw Matrix user ID.
+      const bobMatrixId = '@did_bob:server';
+      final captureRouter = _TestRouter(
+        matrixHandlers: const {},
+        chatHandlers: {ChatEventTypes.memberLeft: memberLeftHandler},
+        targetDidResolver: (_) => 'did:test:bob',
+      );
+
+      await captureRouter.route(
+        MatrixRoomEvent(
+          id: 'evt-self-leave',
+          type: matrix.EventTypes.RoomMember,
+          senderDid: bobMatrixId,
+          userId: bobMatrixId,
+          roomId: '!room:server',
+          content: const {'membership': 'leave'},
+          timestamp: DateTime.utc(2026, 1, 1),
+          stateKey: bobMatrixId,
+        ),
+      );
+
+      final captured =
+          verify(() => memberLeftHandler.handle(captureAny())).captured.single
+              as IncomingChatEvent;
+      expect(captured.senderDid, 'did:test:bob');
+      expect(captured.targetDid, 'did:test:bob');
+    });
+
+    test('a late joiner leaving through the transport mapping reaches the '
+        'handler with their own DID as sender', () async {
+      // What the Matrix transport emits for a member missing from the
+      // subscription's participant snapshot: the raw Matrix user ID as
+      // sender, plus the homeserver sender and state key as metadata.
+      const bobMatrixId = '@did_bob:server';
+      final transportEvent = TransportEvent(
+        id: 'evt-late-leave',
+        type: matrix.EventTypes.RoomMember,
+        content: const {'membership': 'leave'},
+        channelId: '!room:server',
+        timestamp: DateTime.utc(2026, 1, 1),
+        senderDid: bobMatrixId,
+        metadata: const {'state_key': bobMatrixId, 'sender_id': bobMatrixId},
+      );
+      final captureRouter = _TestRouter(
+        matrixHandlers: const {},
+        chatHandlers: {ChatEventTypes.memberLeft: memberLeftHandler},
+        targetDidResolver: (_) => 'did:test:bob',
+      );
+
+      await captureRouter.route(
+        MatrixRoomEvent.fromIncoming(
+          MatrixIncomingMessage.fromTransportEvent(
+            transportEvent,
+            senderDid: transportEvent.senderDid!,
+          ),
+        ),
+      );
+
+      final captured =
+          verify(() => memberLeftHandler.handle(captureAny())).captured.single
+              as IncomingChatEvent;
+      expect(captured.senderDid, 'did:test:bob');
+    });
+
+    test('a removal by another user keeps that user as the sender', () async {
+      const eveMatrixId = '@did_eve:server';
+      final captureRouter = _TestRouter(
+        matrixHandlers: const {},
+        chatHandlers: {ChatEventTypes.memberLeft: memberLeftHandler},
+        targetDidResolver: (_) => 'did:test:bob',
+      );
+
+      await captureRouter.route(
+        MatrixRoomEvent(
+          id: 'evt-kick',
+          type: matrix.EventTypes.RoomMember,
+          senderDid: eveMatrixId,
+          userId: eveMatrixId,
+          roomId: '!room:server',
+          content: const {'membership': 'leave'},
+          timestamp: DateTime.utc(2026, 1, 1),
+          stateKey: '@did_bob:server',
+        ),
+      );
+
+      final captured =
+          verify(() => memberLeftHandler.handle(captureAny())).captured.single
+              as IncomingChatEvent;
+      expect(captured.senderDid, eveMatrixId);
+      expect(captured.targetDid, 'did:test:bob');
     });
   });
 

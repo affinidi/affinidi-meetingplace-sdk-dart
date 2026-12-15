@@ -5,6 +5,7 @@ import 'package:meeting_place_core/meeting_place_core.dart';
 import '../../../matrix_media_reference.dart';
 
 import '../../../transport/matrix/outgoing/group_details_update_sender.dart';
+import 'group_event_authorization.dart';
 
 class GroupDetailsUpdateHandler implements ChatEventHandler {
   GroupDetailsUpdateHandler({
@@ -34,10 +35,25 @@ class GroupDetailsUpdateHandler implements ChatEventHandler {
   final Future<Channel> Function() _getChannel;
   final MeetingPlaceChatSDKLogger _logger;
 
+  static const String _logKey = 'GroupDetailsUpdateHandler';
+
   @override
   Future<void> handle(IncomingChatEvent event) async {
+    final group = _getGroup();
+    if (!isAuthorizedGroupAdministrator(
+      group: group,
+      senderDid: event.senderDid,
+    )) {
+      _logger.warning(
+        'Ignoring group details update from a sender that is not the group '
+        'owner',
+        name: _logKey,
+      );
+      return;
+    }
+
     final updatedGroup = await _updateGroupMembers(
-      group: _getGroup(),
+      group: group,
       body: event.content,
       chatEvent: const ChatGroupDetailsUpdateEvent(),
     );

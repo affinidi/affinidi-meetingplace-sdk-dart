@@ -8,6 +8,8 @@ import 'package:ssi/ssi.dart';
 
 class MockMeetingPlaceCoreSDK extends Mock implements MeetingPlaceCoreSDK {}
 
+class MockDidManager extends Mock implements DidManager {}
+
 class MockVdipClient extends Mock implements VdipClient {}
 
 class MockChannel extends Mock implements Channel {}

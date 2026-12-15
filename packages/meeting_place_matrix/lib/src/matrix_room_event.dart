@@ -1,3 +1,4 @@
+import 'matrix_incoming_message.dart';
 import 'matrix_user_id_binding.dart';
 
 class MatrixRoomEvent {
@@ -17,6 +18,24 @@ class MatrixRoomEvent {
          'Either senderDid or userId must be provided',
        ),
        _userId = userId;
+
+  /// Builds the room event for incoming message [m]. [userId] is the
+  /// homeserver sender ID when the transport provided it.
+  factory MatrixRoomEvent.fromIncoming(
+    MatrixIncomingMessage m, {
+    bool isReplay = false,
+  }) => MatrixRoomEvent(
+    id: m.eventId,
+    type: m.type,
+    senderDid: m.senderDid,
+    userId: m.senderUserId,
+    roomId: m.roomId,
+    content: m.content,
+    timestamp: m.timestamp,
+    isFromMe: m.isFromMe,
+    isReplay: isReplay,
+    stateKey: m.stateKey,
+  );
 
   final String id;
   final String type;

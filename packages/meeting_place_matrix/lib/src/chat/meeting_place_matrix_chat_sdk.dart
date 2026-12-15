@@ -888,16 +888,6 @@ abstract class MeetingPlaceMatrixChatSDK extends BaseChatSDK
     MatrixIncomingMessage m, {
     bool isReplay = false,
   }) {
-    return MatrixRoomEvent(
-      id: m.eventId,
-      type: m.type,
-      senderDid: m.senderDid,
-      roomId: m.roomId,
-      content: m.content,
-      timestamp: m.timestamp,
-      isFromMe: m.isFromMe,
-      isReplay: isReplay,
-      stateKey: m.stateKey,
-    );
+    return MatrixRoomEvent.fromIncoming(m, isReplay: isReplay);
   }
 }

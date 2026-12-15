@@ -5,6 +5,7 @@ import 'package:ssi/ssi.dart';
 
 import '../../shared/credential_sdk_constants.dart';
 import '../model/vrc_constants.dart';
+import '../model/vrc_credential_subject.dart';
 
 /// Parses and verifies Verifiable Relationship Credential (VRC) blobs.
 class VrcParser {
@@ -19,7 +20,8 @@ class VrcParser {
   /// valid, signature-verified VRC.
   ///
   /// Returns `null` if the blob is not a valid VRC, type validation fails,
-  /// proof is absent, or signature verification fails.
+  /// proof is absent, signature verification fails, or the credential's
+  /// signing issuer is not the `from` party of its relationship subject.
   ///
   /// - [vcBlob] — the raw serialised VC JSON string.
   Future<ParsedVerifiableCredential?> parse({required String vcBlob}) async {
@@ -35,10 +37,27 @@ class VrcParser {
       final parsed = UniversalParser.parse(vcBlob);
       final verification = await UniversalVerifier().verify(parsed);
       if (!verification.isValid) return null;
+      if (!_isIssuerBoundToSubject(parsed)) {
+        _logger.warning(
+          'Rejecting VRC: signing issuer is not the subject from party',
+        );
+        return null;
+      }
       return parsed;
     } catch (e, st) {
       _logger.error('Failed to parse VRC blob', error: e, stackTrace: st);
       return null;
     }
+  }
+
+  /// The proof only shows that `issuer` signed the credential, so the
+  /// relationship it asserts is only attributable to that issuer when the
+  /// issuer is the `from` party. The two parties must also be distinct.
+  bool _isIssuerBoundToSubject(ParsedVerifiableCredential parsed) {
+    final subjectJson = parsed.credentialSubject.firstOrNull;
+    if (subjectJson == null) return false;
+    final subject = VrcCredentialSubject.fromJson(subjectJson);
+    final issuerDid = parsed.issuer.id.toString();
+    return issuerDid == subject.from.did && subject.from.did != subject.to.did;
   }
 }

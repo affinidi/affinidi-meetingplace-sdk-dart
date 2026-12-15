@@ -12,6 +12,7 @@ import '../utils/mocks.dart';
 
 void main() {
   late String signedVrcBlob;
+  late String otherHolderVrcBlob;
   late String signedVrcIssuerDid;
 
   setUpAll(() async {
@@ -28,11 +29,21 @@ void main() {
       issuerDid: signedVrcIssuerDid,
       subject: VrcCredentialSubject(
         from: VrcParty(did: signedVrcIssuerDid, name: 'Alice'),
-        to: const VrcParty(did: 'did:key:peer', name: 'Bob'),
+        to: const VrcParty(did: 'did:key:local', name: 'Bob'),
       ),
       issuerDidManager: manager,
     );
     signedVrcBlob = jsonEncode(vc.toJson());
+
+    final otherHolderVc = await CredentialBuilder.buildVrc(
+      issuerDid: signedVrcIssuerDid,
+      subject: VrcCredentialSubject(
+        from: VrcParty(did: signedVrcIssuerDid, name: 'Alice'),
+        to: const VrcParty(did: 'did:key:someone-else', name: 'Dave'),
+      ),
+      issuerDidManager: manager,
+    );
+    otherHolderVrcBlob = jsonEncode(otherHolderVc.toJson());
   });
 
   VrcProtocolHandler makeHandler({
@@ -368,6 +379,33 @@ void main() {
         ).called(1);
       },
     );
+
+    test('does not reciprocate a VRC that names a different holder', () async {
+      final handler = makeHandler(client: mockClient, parser: VrcParser());
+
+      final outcome = await handler.handleReceivedVrc(
+        permanentChannelDid: 'did:key:peer',
+        vcBlob: otherHolderVrcBlob,
+        exchangeState: const VrcExchangeState(
+          hasVrcExchangeInitiated: true,
+          hasVrcRequestReceived: false,
+          isConnectionInitiator: true,
+        ),
+        issuerDid: 'did:key:local',
+        issuerName: 'Carol',
+      );
+
+      expect(outcome, isA<VrcProcessingResultIgnored>());
+      verifyNever(
+        () => mockClient.sendVrc(
+          channelDid: any(named: 'channelDid'),
+          issuerDid: any(named: 'issuerDid'),
+          issuerName: any(named: 'issuerName'),
+          peerDid: any(named: 'peerDid'),
+          peerName: any(named: 'peerName'),
+        ),
+      );
+    });
 
     test('returns sentVcBlob in result when reciprocated', () async {
       when(

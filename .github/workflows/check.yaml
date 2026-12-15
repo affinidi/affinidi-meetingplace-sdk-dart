@@ -1,23 +1,33 @@
 name: Pull Request Checks
 
-on: 
+on:
   pull_request:
-     
+
+permissions: {}
+
 jobs:
   minimumSDK:
     permissions:
       contents: read
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
         with:
           sdk: '3.11.0'
       - run: dart pub get
       - run: dart analyze
 
   dart-pipeline:
-    uses: affinidi/pipeline-dart/.github/workflows/check.yaml@main
+    permissions:
+      contents: read
+      pull-requests: write
+    # Only this job's own reference is pinned to a commit. The pinned workflow
+    # still calls the pipeline-security scanner at @main with secrets: inherit
+    # and uses actions on floating tags, so a change there runs with every
+    # secret this job inherits. The pinned workflow passes secrets: inherit
+    # to the scanner, so secrets cannot be passed one by one from here.
+    uses: affinidi/pipeline-dart/.github/workflows/check.yaml@09fa35547ead0582193a159eef0ef6d7cab6764c # main 2026-11-25
     secrets: inherit
     with:
       flutter-version: '3.41.9'

@@ -10,6 +10,8 @@ class _MockChatRepository extends Mock implements ChatRepository {}
 
 class _FakeChatItem extends Fake implements ChatItem {}
 
+class _MockLogger extends Mock implements MeetingPlaceChatSDKLogger {}
+
 ContactCard _card() => ContactCard(
   did: 'did:test:owner',
   type: 'human',
@@ -56,7 +58,61 @@ void main() {
       chatId: 'chat-1',
       getGroup: () => group,
       setGroup: (g) => group = g,
+      logger: _MockLogger(),
     );
+
+    for (final senderDid in <String?>['did:test:member', null]) {
+      test('ignores deletion from non-owner sender $senderDid', () async {
+        group = group.copyWith(
+          members: [
+            ...group.members,
+            GroupMember(
+              did: 'did:test:member',
+              dateAdded: DateTime.utc(2026, 1, 2),
+              status: GroupMemberStatus.approved,
+              membershipType: GroupMembershipType.member,
+              contactCard: _card(),
+            ),
+          ],
+        );
+
+        await buildHandler().handle(
+          IncomingChatEvent(
+            type: ChatEventTypes.groupDeletion,
+            senderDid: senderDid,
+            content: const {},
+          ),
+        );
+
+        expect(group.isDeleted, isFalse);
+        verifyNever(() => coreSDK.updateGroup(any()));
+        verifyNever(() => chatRepository.createMessage(any()));
+      });
+    }
+
+    test('ignores deletion when the group has no recorded owner, even from '
+        'an admin', () async {
+      group = Group(
+        id: 'group-1',
+        did: 'did:test:group',
+        offerLink: 'offer://test',
+        created: DateTime.utc(2026, 1, 1),
+        members: [
+          GroupMember.admin(did: 'did:test:owner', contactCard: _card()),
+        ],
+      );
+
+      await buildHandler().handle(
+        IncomingChatEvent(
+          type: ChatEventTypes.groupDeletion,
+          senderDid: 'did:test:owner',
+          content: const {},
+        ),
+      );
+
+      expect(group.isDeleted, isFalse);
+      verifyNever(() => coreSDK.updateGroup(any()));
+    });
 
     test(
       'marks group deleted, persists event message, emits stream items',

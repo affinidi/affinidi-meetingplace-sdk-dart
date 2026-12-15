@@ -91,6 +91,7 @@ class GroupRoomEventRouter extends IncomingRoomEventRouter {
         chatId: chatSDK.chatId,
         getGroup: getGroup,
         setGroup: setGroup,
+        logger: chatSDK.logger,
       ),
       ChatEventTypes.groupDeletion: GroupDeletionHandler(
         coreSDK: chatSDK.coreSDK,
@@ -99,6 +100,7 @@ class GroupRoomEventRouter extends IncomingRoomEventRouter {
         chatId: chatSDK.chatId,
         getGroup: getGroup,
         setGroup: setGroup,
+        logger: chatSDK.logger,
       ),
       ChatEventTypes.groupDetailsUpdate: GroupDetailsUpdateHandler(
         coreSDK: chatSDK.coreSDK,

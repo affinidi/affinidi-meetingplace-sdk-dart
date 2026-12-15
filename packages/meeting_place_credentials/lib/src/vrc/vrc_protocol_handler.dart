@@ -2,7 +2,6 @@ import 'package:meeting_place_core/meeting_place_core.dart';
 
 import 'model/vrc_credential_subject.dart';
 import 'model/vrc_exchange_state.dart';
-import 'model/vrc_party.dart';
 import 'model/vrc_processing_result.dart';
 import 'model/vrc_request.dart';
 import 'model/vrc_request_processing_result.dart';
@@ -146,14 +145,25 @@ class VrcProtocolHandler {
       return const VrcProcessingResultIgnored();
     }
 
-    final peerParty = await _extractIssuerParty(vcBlob: vcBlob);
-    if (peerParty == null) {
+    final subject = await _extractSubject(vcBlob: vcBlob);
+    if (subject == null) {
       _logger.warning(
         'Cannot reciprocate VRC$suffix: failed to extract peer party',
       );
       return const VrcProcessingResultIgnored();
     }
 
+    // Only sign a reciprocal VRC for a credential that was issued to the
+    // local identity; never for one issued to someone else and replayed here.
+    if (subject.to.did != issuerDid) {
+      _logger.warning(
+        'Cannot reciprocate VRC$suffix: received VRC does not name the '
+        'local identity as holder',
+      );
+      return const VrcProcessingResultIgnored();
+    }
+
+    final peerParty = subject.from;
     final sentVcBlob = await _client.sendVrc(
       channelDid: permanentChannelDid,
       issuerDid: issuerDid,
@@ -164,12 +174,13 @@ class VrcProtocolHandler {
     return VrcProcessingResultReciprocated(sentVcBlob);
   }
 
-  Future<VrcParty?> _extractIssuerParty({required String vcBlob}) async {
+  Future<VrcCredentialSubject?> _extractSubject({
+    required String vcBlob,
+  }) async {
     final parsed = await _parser.parse(vcBlob: vcBlob);
     if (parsed == null) return null;
-    final raw = parsed.credentialSubject.firstOrNull as Map<String, dynamic>?;
+    final raw = parsed.credentialSubject.firstOrNull;
     if (raw == null) return null;
-    final subject = VrcCredentialSubject.fromJson(raw);
-    return subject.from;
+    return VrcCredentialSubject.fromJson(raw);
   }
 }

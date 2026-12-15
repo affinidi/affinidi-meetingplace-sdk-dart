@@ -30,7 +30,8 @@ class CachedDidResolver implements DidResolver {
   /// fetched again, so rotated keys and endpoints are eventually picked up.
   static const Duration cacheTtl = Duration(hours: 1);
 
-  /// Upper bound on cached documents; the oldest entry is evicted first.
+  /// Upper bound on cached documents; the least recently used entry is
+  /// evicted first.
   static const int maxCacheEntries = 1000;
 
   final String? resolverAddress;
@@ -53,6 +54,10 @@ class CachedDidResolver implements DidResolver {
   Future<DidDocument> resolveDid(String did) async {
     final cached = _cache[did];
     if (cached != null && !cached.isExpired) {
+      // Move the entry to the end, so eviction drops the least recently used.
+      _cache
+        ..remove(did)
+        ..[did] = cached;
       return cached.document;
     }
     _cache.remove(did);

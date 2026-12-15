@@ -217,7 +217,8 @@ void main() {
     },
   );
 
-  test('evicts the oldest entry once maxCacheEntries is reached', () async {
+  test('evicts the least recently used entry once maxCacheEntries is '
+      'reached', () async {
     String didFor(int index) => 'did:web:host-$index.example';
     when(() => inner.resolveDid(any())).thenAnswer(
       (invocation) async =>
@@ -233,15 +234,15 @@ void main() {
     await resolver.resolveDid(didFor(0));
     verifyNever(() => inner.resolveDid(any()));
 
-    // One more entry pushes out the oldest one. Reads do not refresh an
-    // entry's position, so entry 0 goes even though it was just read.
+    // One more entry pushes out the least recently used one. Entry 0 was
+    // just read, so entry 1 goes instead.
     await resolver.resolveDid(didFor(CachedDidResolver.maxCacheEntries));
     clearInteractions(inner);
 
-    await resolver.resolveDid(didFor(1));
+    await resolver.resolveDid(didFor(0));
     verifyNever(() => inner.resolveDid(any()));
 
-    await resolver.resolveDid(didFor(0));
-    verify(() => inner.resolveDid(didFor(0))).called(1);
+    await resolver.resolveDid(didFor(1));
+    verify(() => inner.resolveDid(didFor(1))).called(1);
   });
 }

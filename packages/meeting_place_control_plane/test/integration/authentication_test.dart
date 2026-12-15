@@ -9,7 +9,7 @@ void main() async {
   test('authenticates before executing facade methods', () async {
     final result = await sdk.registerDevice(
       RegisterDeviceRequest(
-        deviceToken: 'authentication-test-device',
+        deviceToken: randomDeviceToken(),
         platformType: PlatformType.didcomm,
       ),
     );

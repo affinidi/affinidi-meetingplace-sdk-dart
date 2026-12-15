@@ -1,3 +1,7 @@
+## 1.0.1
+
+ - **FIX**: address high and medium security review findings (#356).
+
 ## 1.0.0
 
  - Package graduated to v1.0.0
